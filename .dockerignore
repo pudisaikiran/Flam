@@ -1,0 +1,8 @@
+.git
+__pycache__/
+*.pyc
+raw/
+out/
+out_smoke/
+*.zip
+*.tar.gz

@@ -1,0 +1,15 @@
+{"id": "1", "text": "भारत एक विशाल देश है और यहाँ कई भाषाएँ बोली जाती हैं।", "lang": "en", "source": "wiki_test"}
+{"id": "2", "text": "क\u093cलम और क\u200bलाम में फ\u093cर्क\u00a0\u00a0होता है।   ", "source": "wiki_test"}
+{"id": "3", "text": "क़लम और कलाम में फ़र्क होता है।", "source": "wiki_test"}
+{this is malformed json line that must be skipped safely!
+{"id": "4", "text": "Yaar aaj weather bahut achha hai, chalo chai peene chalte hain!", "lang": "en", "source": "chat_test"}
+{"id": "5", "text": "The quarterly engineering review will happen tomorrow at 10 AM in room 4B.", "source": "work_test"}
+{"id": "6", "text": "<html><body><div class='nav'>Menu</div><script>alert(1)</script><p>Buy now</p></body></html>", "source": "web_test"}
+{"id": "7", "text": "à¤¹à¤¿à¤‚à¤¦à¥€ à¤¸à¤¾à¤¹à¤¿à¤¤à¥\u008dà¤¯ à¤•à¤¾ à¤‡à¤¤à¤¿à¤¹à¤¾à¤¸", "source": "garbled_test"}
+{"id": "8", "text": "Accept all cookies. Privacy Policy. Terms of Service.", "source": "web_test"}
+{"id": "9", "text": "अति सर्वत्र वर्जयेत", "source": "proverb_test"}
+{"id": "10", "text": "Year\tPopulation\tGrowth\n2021\t1407563842\t0.81\n2022\t1417173173\t0.68\n2023\t1428627663\t0.80", "source": "table_test"}
+{"id": "11", "text": "मेरा नंबर +91 98765 43210 है, ईमेल rahul.sharma@example.com और PAN ABCDE1234F है। आधार 4991 1824 5851 है लेकिन ऑर्डर नंबर 999999999999 और साल 2024 रहना चाहिए।", "source": "pii_test"}
+{"id": "12", "text": "भारत एक विशाल और सुंदर देश है जहाँ विभिन्न संस्कृतियाँ, परंपराएँ और भाषाएँ एक साथ रहती हैं और आगे बढ़ती हैं।", "source": "wiki_test"}
+{"id": "13", "text": "भारत एक विशाल और सुंदर देश है जहाँ विभिन्न संस्कृतियाँ, परंपराएँ और भाषाएँ एक साथ रहती हैं तथा आगे बढ़ती हैं।", "source": "wiki_test"}
+{"id": "14", "text": "வணக்கம், இது தமிழ் உரை ஆகும்.", "source": "other_test"}
