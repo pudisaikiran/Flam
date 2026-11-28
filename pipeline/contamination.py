@@ -46,33 +46,38 @@ def build_eval_holdout(
     Deterministically select ~200 clean held-out eval items (hi and hi-Latn) before training runs.
     Uses a deterministic hash priority score per document so selection is streaming and reproducible.
     """
-    hi_candidates: list[tuple[str, EvalItem]] = []
-    hi_latn_candidates: list[tuple[str, EvalItem]] = []
+    def _collect(sample_modulo: bool) -> tuple[list[tuple[str, EvalItem]], list[tuple[str, EvalItem]]]:
+        hi_pool: list[tuple[str, EvalItem]] = []
+        latn_pool: list[tuple[str, EvalItem]] = []
+        for rec in stream_raw_directory(raw_dir, config):
+            if sample_modulo and int(rec.doc_id[:2], 16) >= 26:
+                continue
+            norm = normalize_text(rec.text)
+            keep, _ = evaluate_quality(norm, config)
+            if not keep:
+                continue
+            lang = detect_language(norm, config)
+            if lang not in ("hi", "hi-Latn"):
+                continue
+            if len(norm.split()) < 5:
+                continue
+            prio = hashlib.sha256(f"{config.seed}:eval:{rec.doc_id}".encode("utf-8")).hexdigest()
+            item = EvalItem(
+                eval_id=f"eval_{rec.doc_id}",
+                text=norm,
+                lang=lang,
+                source=rec.source,
+                raw_doc_id=rec.doc_id,
+            )
+            if lang == "hi":
+                hi_pool.append((prio, item))
+            else:
+                latn_pool.append((prio, item))
+        return hi_pool, latn_pool
 
-    for rec in stream_raw_directory(raw_dir, config):
-        norm = normalize_text(rec.text)
-        keep, _ = evaluate_quality(norm, config)
-        if not keep:
-            continue
-        lang = detect_language(norm, config)
-        if lang not in ("hi", "hi-Latn"):
-            continue
-        # Require reasonable length (>= 5 words) for meaningful language-ID / fluency eval
-        if len(norm.split()) < 5:
-            continue
-
-        prio = hashlib.sha256(f"{config.seed}:eval:{rec.doc_id}".encode("utf-8")).hexdigest()
-        item = EvalItem(
-            eval_id=f"eval_{rec.doc_id}",
-            text=norm,
-            lang=lang,
-            source=rec.source,
-            raw_doc_id=rec.doc_id,
-        )
-        if lang == "hi":
-            hi_candidates.append((prio, item))
-        else:
-            hi_latn_candidates.append((prio, item))
+    hi_candidates, hi_latn_candidates = _collect(sample_modulo=True)
+    if len(hi_candidates) < target_hi or len(hi_latn_candidates) < target_hi_latn:
+        hi_candidates, hi_latn_candidates = _collect(sample_modulo=False)
 
     hi_candidates.sort(key=lambda x: x[0])
     hi_latn_candidates.sort(key=lambda x: x[0])

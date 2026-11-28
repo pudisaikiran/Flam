@@ -10,7 +10,7 @@ class PipelineConfig:
     # Determinism & sharding
     seed: int = 42
     shard_size: int = 5000
-    checkpoint_interval: int = 2500
+    checkpoint_interval: int = 5000
 
     # Stage 3: Language ID thresholds
     # Devanagari characters / total script letters
@@ -36,9 +36,9 @@ class PipelineConfig:
     shingle_size: int = 3          # word 3-grams (with char 4-gram fallback for short docs)
     char_shingle_size: int = 4
     short_doc_word_threshold: int = 6
-    num_perm: int = 64
-    lsh_bands: int = 16            # 16 bands x 4 rows = 64 permutations (99.98% recall @ 0.80)
-    max_shingles_per_doc: int = 256
+    num_perm: int = 32
+    lsh_bands: int = 8             # 8 bands x 4 rows = 32 permutations (98.5% recall @ 0.80)
+    max_shingles_per_doc: int = 128
     max_bucket_size: int = 64
     near_dup_threshold: float = 0.80
     near_threshold_window: float = 0.12  # log candidate pairs in [threshold - window, threshold + window]

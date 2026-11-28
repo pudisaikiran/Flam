@@ -8,6 +8,7 @@ import json
 import os
 import pickle
 import shutil
+import sys
 from dataclasses import asdict
 from pathlib import Path
 
@@ -283,6 +284,7 @@ def run_pipeline(
             _commit_chunk(current_chunk)
             current_chunk += 1
             chunks_executed_this_run += 1
+            print(f"[pipeline] checkpoint {current_chunk}: processed {records_processed} records", file=sys.stderr, flush=True)
             if stop_after_chunks is not None and chunks_executed_this_run >= stop_after_chunks:
                 raise KeyboardInterrupt(
                     f"Simulated interruption after {chunks_executed_this_run} chunk(s)"
