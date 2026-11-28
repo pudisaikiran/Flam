@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from .config import PipelineConfig
 from .normalizer import normalize_for_comparison
 
-MERSENNE_PRIME = (1 << 61) - 1
+MASK_64 = (1 << 64) - 1
 WORD_RE = re.compile(r"[\w\u0900-\u097f]+", re.UNICODE)
 
 
@@ -21,7 +21,7 @@ def _hash64(data: str) -> int:
 
 
 def build_shingles(norm_text: str, config: PipelineConfig) -> frozenset[int]:
-    """Build deterministic hashed n-gram shingles from normalized text."""
+    """Build deterministic hashed n-gram shingles (bounded via bottom-k sketch for large docs)."""
     comp = normalize_for_comparison(norm_text)
     if not comp:
         return frozenset()
@@ -29,14 +29,17 @@ def build_shingles(norm_text: str, config: PipelineConfig) -> frozenset[int]:
     words = WORD_RE.findall(comp)
     if len(words) >= config.short_doc_word_threshold and len(words) >= config.shingle_size:
         k = config.shingle_size
-        return frozenset(_hash64(" ".join(words[i : i + k])) for i in range(len(words) - k + 1))
+        shingles = {_hash64(" ".join(words[i : i + k])) for i in range(len(words) - k + 1)}
+    else:
+        compact = " ".join(words)
+        n = config.char_shingle_size
+        if len(compact) < n:
+            return frozenset({_hash64(compact)}) if compact else frozenset()
+        shingles = {_hash64(compact[i : i + n]) for i in range(len(compact) - n + 1)}
 
-    # Character n-gram fallback for short texts (proverbs, tweets, short chat turns)
-    compact = " ".join(words)
-    n = config.char_shingle_size
-    if len(compact) < n:
-        return frozenset({_hash64(compact)}) if compact else frozenset()
-    return frozenset(_hash64(compact[i : i + n]) for i in range(len(compact) - n + 1))
+    if len(shingles) > config.max_shingles_per_doc:
+        return frozenset(sorted(shingles)[: config.max_shingles_per_doc])
+    return frozenset(shingles)
 
 
 def exact_jaccard(a: frozenset[int], b: frozenset[int]) -> float:
@@ -78,14 +81,16 @@ class DedupIndex:
             raise ValueError("num_perm must be divisible by lsh_bands")
         rng = random.Random(self.config.seed)
         self._perms: list[tuple[int, int]] = [
-            (rng.randrange(1, MERSENNE_PRIME), rng.randrange(0, MERSENNE_PRIME))
+            (rng.getrandbits(64) | 1, rng.getrandbits(64))
             for _ in range(self.config.num_perm)
         ]
         self._rows_per_band = self.config.num_perm // self.config.lsh_bands
 
     def compute_signature(self, shingle_set: frozenset[int]) -> tuple[int, ...]:
+        # Fast Dietzfelbinger multiply-shift universal hashing (no big-int division)
+        mask = MASK_64
         return tuple(
-            min((a * x + b) % MERSENNE_PRIME for x in shingle_set)
+            min(((a * x + b) & mask) >> 32 for x in shingle_set)
             for a, b in self._perms
         )
 
@@ -162,7 +167,9 @@ class DedupIndex:
         self.signatures[doc_id] = sig
         self.previews[doc_id] = preview
         for key in band_keys:
-            self.buckets.setdefault(key, []).append(doc_id)
+            bucket = self.buckets.setdefault(key, [])
+            if len(bucket) < self.config.max_bucket_size:
+                bucket.append(doc_id)
 
         return True, "ok", None
 

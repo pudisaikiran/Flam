@@ -9,8 +9,8 @@ class PipelineConfig:
 
     # Determinism & sharding
     seed: int = 42
-    shard_size: int = 2000
-    checkpoint_interval: int = 500
+    shard_size: int = 5000
+    checkpoint_interval: int = 2500
 
     # Stage 3: Language ID thresholds
     # Devanagari characters / total script letters
@@ -38,6 +38,8 @@ class PipelineConfig:
     short_doc_word_threshold: int = 6
     num_perm: int = 64
     lsh_bands: int = 16            # 16 bands x 4 rows = 64 permutations (99.98% recall @ 0.80)
+    max_shingles_per_doc: int = 256
+    max_bucket_size: int = 64
     near_dup_threshold: float = 0.80
     near_threshold_window: float = 0.12  # log candidate pairs in [threshold - window, threshold + window]
     max_near_dup_candidates_logged: int = 200
@@ -49,8 +51,8 @@ class PipelineConfig:
     contamination_jaccard_threshold: float = 0.70
     contamination_min_overlap_tokens: int = 5
 
-    # Default encoding fallback order when reading malformed bytes
+    # Default encoding fallback order when reading malformed bytes (utf-8-sig strips BOM cleanly)
     fallback_encodings: tuple[str, ...] = field(
-        default=("utf-8", "utf-8-sig", "cp1252", "latin-1")
+        default=("utf-8-sig", "utf-8", "cp1252", "latin-1")
     )
 

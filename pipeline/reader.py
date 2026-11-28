@@ -30,6 +30,7 @@ TEXT_FIELD_PRIORITY = (
     "hinglish",
     "prompt",
     "response",
+    "output",
 )
 
 METADATA_FIELDS = {
@@ -353,9 +354,10 @@ def _iter_xml(path: Path, stats: ReaderStats) -> Iterator[tuple[str, str | None,
 def _iter_parquet(path: Path, stats: ReaderStats) -> Iterator[tuple[str, str | None, str | None]]:
     try:
         import pyarrow.parquet as pq  # type: ignore
-    except ImportError:
-        stats.record_skip("parquet_unsupported_no_pyarrow")
-        return
+    except ImportError as exc:
+        raise ImportError(
+            f"Cannot read {path.name}: 'pyarrow' is required for .parquet files. Run: pip install pyarrow"
+        ) from exc
 
     try:
         pf = pq.ParquetFile(path)
@@ -418,6 +420,9 @@ def stream_raw_directory(
                     raw_lang_hint=lang_hint,
                 )
                 idx += 1
+        except ImportError:
+            raise
         except Exception:
             stats.record_skip("stream_read_error")
             continue
+

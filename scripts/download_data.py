@@ -72,11 +72,15 @@ def download_hf_repo_file(
     info = api.dataset_info(repo_id, files_metadata=True)
     siblings = info.siblings or []
 
-    # Rank candidate raw files: prefer jsonl/csv/tsv/txt, then parquet under max_bytes
+    # Rank candidate raw files: prefer data jsonl/csv/tsv/txt, then parquet within size bounds
+    ignored_json = {"dataset_infos.json", "config.json", "dataset_dict.json", "state.json"}
     candidates: list[tuple[int, int, str]] = []
     for sib in siblings:
         fname = sib.rfilename
         low = fname.lower()
+        base = Path(fname).name.lower()
+        if base in ignored_json:
+            continue
         if preferred_subpath and preferred_subpath not in fname:
             continue
         if low.endswith((".jsonl", ".jsonl.gz", ".json", ".csv", ".tsv", ".txt")):
@@ -86,7 +90,7 @@ def download_hf_repo_file(
         else:
             continue
         size = sib.size or 0
-        if size > max_bytes:
+        if size < 1024 or size > max_bytes:
             continue
         # Prefer train shards over tiny splits if available, else test/validation
         split_rank = 0 if "train" in low else (1 if "test" in low else 2)
@@ -243,7 +247,23 @@ def main() -> int:
 
     # 1. Hindi Wikipedia (CC BY-SA)
     wiki_file: Path | None = None
-    if not args.full_wiki_dump:
+    existing_wiki = next((p for p in raw_dir.glob("wikipedia_hi.*") if not p.name.endswith(".tmp")), None)
+    if existing_wiki is not None:
+        print(f"Reusing existing {existing_wiki.name} ({existing_wiki.stat().st_size} bytes)")
+        wiki_file = existing_wiki
+        sources_log.append(
+            {
+                "name": "Wikimedia Wikipedia (20231101.hi)",
+                "url": "https://huggingface.co/datasets/wikimedia/wikipedia",
+                "license": "cc-by-sa-3.0, gfdl",
+                "download_date": today,
+                "file": existing_wiki.name,
+                "records": "raw shard",
+                "size_bytes": existing_wiki.stat().st_size,
+                "sha256": sha256_file(existing_wiki),
+            }
+        )
+    elif not args.full_wiki_dump:
         print("Downloading Hindi Wikipedia shard via Hugging Face Hub ...")
         try:
             target, file_url = download_hf_repo_file(
@@ -352,7 +372,23 @@ def main() -> int:
         ("findnitish/hinglish-top", "default", "train", "hinglish_top"),
     ]
     hinglish_ok = False
-    for repo_id, cfg_name, split_name, src_label in hinglish_candidates:
+    existing_hinglish = raw_dir / "roshan_hinglish.csv"
+    if existing_hinglish.exists():
+        print(f"Reusing existing {existing_hinglish.name} ({existing_hinglish.stat().st_size} bytes)")
+        hinglish_ok = True
+        sources_log.append(
+            {
+                "name": "Roshan32/Hinglish_Dataset_instruction_and_raw",
+                "url": "https://huggingface.co/datasets/Roshan32/Hinglish_Dataset_instruction_and_raw/blob/main/hinglish_dataset_.csv",
+                "license": "apache-2.0",
+                "download_date": today,
+                "file": existing_hinglish.name,
+                "records": "raw file",
+                "size_bytes": existing_hinglish.stat().st_size,
+                "sha256": sha256_file(existing_hinglish),
+            }
+        )
+    for repo_id, cfg_name, split_name, src_label in ([] if hinglish_ok else hinglish_candidates):
         print(f"Trying Hinglish source {repo_id} via Hugging Face Hub ...")
         try:
             target, file_url = download_hf_repo_file(
