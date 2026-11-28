@@ -84,15 +84,10 @@ class DedupIndex:
         self._rows_per_band = self.config.num_perm // self.config.lsh_bands
 
     def compute_signature(self, shingle_set: frozenset[int]) -> tuple[int, ...]:
-        sig: list[int] = []
-        for a, b in self._perms:
-            m = MERSENNE_PRIME
-            for x in shingle_set:
-                val = (a * x + b) % MERSENNE_PRIME
-                if val < m:
-                    m = val
-            sig.append(m)
-        return tuple(sig)
+        return tuple(
+            min((a * x + b) % MERSENNE_PRIME for x in shingle_set)
+            for a, b in self._perms
+        )
 
     def _band_keys(self, sig: tuple[int, ...]) -> list[tuple[int, int]]:
         keys: list[tuple[int, int]] = []
@@ -170,3 +165,4 @@ class DedupIndex:
             self.buckets.setdefault(key, []).append(doc_id)
 
         return True, "ok", None
+

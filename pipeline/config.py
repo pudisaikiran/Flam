@@ -36,8 +36,8 @@ class PipelineConfig:
     shingle_size: int = 3          # word 3-grams (with char 4-gram fallback for short docs)
     char_shingle_size: int = 4
     short_doc_word_threshold: int = 6
-    num_perm: int = 128
-    lsh_bands: int = 16            # 16 bands x 8 rows = 128 permutations
+    num_perm: int = 64
+    lsh_bands: int = 16            # 16 bands x 4 rows = 64 permutations (99.98% recall @ 0.80)
     near_dup_threshold: float = 0.80
     near_threshold_window: float = 0.12  # log candidate pairs in [threshold - window, threshold + window]
     max_near_dup_candidates_logged: int = 200
@@ -53,3 +53,4 @@ class PipelineConfig:
     fallback_encodings: tuple[str, ...] = field(
         default=("utf-8", "utf-8-sig", "cp1252", "latin-1")
     )
+

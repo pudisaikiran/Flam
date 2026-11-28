@@ -1,6 +1,9 @@
 """
 Download raw public Hindi & Hinglish corpora into raw/ without altering the raw payloads,
 and generate raw/SOURCES.md + raw/SHA256SUMS.txt.
+
+Prefers direct file downloads via huggingface_hub / Wikimedia (fast, single-request, avoids 429)
+and falls back cleanly to datasets-server with exponential backoff if needed.
 """
 
 from __future__ import annotations
@@ -9,16 +12,20 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import shutil
 import sys
+import time
 from pathlib import Path
 
 import requests
 
 try:
-    from huggingface_hub import HfApi
+    from huggingface_hub import HfApi, hf_hub_download
 except ImportError:
     HfApi = None  # type: ignore
+    hf_hub_download = None  # type: ignore
 
+USER_AGENT = "FlamIndicCorpusAssignment/1.0 (https://huggingface.co; contact@example.com)"
 HF_ROWS_URL = "https://datasets-server.huggingface.co/rows"
 WIKI_ABSTRACT_URL = "https://dumps.wikimedia.org/hiwiki/latest/hiwiki-latest-abstract.xml.gz"
 
@@ -33,7 +40,7 @@ def sha256_file(path: Path) -> str:
 
 def hf_dataset_license(repo_id: str) -> str:
     if HfApi is None:
-        return "Check dataset card on Hugging Face"
+        return "See Hugging Face dataset card"
     try:
         info = HfApi().dataset_info(repo_id)
         if info.card_data and getattr(info.card_data, "license", None):
@@ -47,6 +54,60 @@ def hf_dataset_license(repo_id: str) -> str:
     return "See Hugging Face dataset card"
 
 
+def download_hf_repo_file(
+    repo_id: str,
+    raw_dir: Path,
+    dest_prefix: str,
+    preferred_subpath: str | None = None,
+    max_bytes: int = 120 * 1024 * 1024,
+) -> tuple[Path, str]:
+    """
+    Download one raw data file directly from a Hugging Face dataset repo via hf_hub_download.
+    Avoids datasets-server /rows rate limits (429) and keeps the raw file untouched.
+    """
+    if HfApi is None or hf_hub_download is None:
+        raise RuntimeError("huggingface_hub is not installed")
+
+    api = HfApi()
+    info = api.dataset_info(repo_id, files_metadata=True)
+    siblings = info.siblings or []
+
+    # Rank candidate raw files: prefer jsonl/csv/tsv/txt, then parquet under max_bytes
+    candidates: list[tuple[int, int, str]] = []
+    for sib in siblings:
+        fname = sib.rfilename
+        low = fname.lower()
+        if preferred_subpath and preferred_subpath not in fname:
+            continue
+        if low.endswith((".jsonl", ".jsonl.gz", ".json", ".csv", ".tsv", ".txt")):
+            ext_rank = 0
+        elif low.endswith(".parquet"):
+            ext_rank = 1
+        else:
+            continue
+        size = sib.size or 0
+        if size > max_bytes:
+            continue
+        # Prefer train shards over tiny splits if available, else test/validation
+        split_rank = 0 if "train" in low else (1 if "test" in low else 2)
+        candidates.append((ext_rank, split_rank, fname))
+
+    if not candidates:
+        raise RuntimeError(f"No suitable raw file under {max_bytes} bytes found in {repo_id}")
+
+    candidates.sort(key=lambda x: (x[0], x[1], x[2]))
+    chosen = candidates[0][2]
+
+    cached_path = Path(
+        hf_hub_download(repo_id=repo_id, filename=chosen, repo_type="dataset")
+    )
+    suffix = "".join(Path(chosen).suffixes[-2:]) if chosen.lower().endswith(".gz") else Path(chosen).suffix
+    out_path = raw_dir / f"{dest_prefix}{suffix}"
+    shutil.copyfile(cached_path, out_path)
+    url = f"https://huggingface.co/datasets/{repo_id}/blob/main/{chosen}"
+    return out_path, url
+
+
 def fetch_hf_rows_to_jsonl(
     repo_id: str,
     config_name: str,
@@ -55,40 +116,53 @@ def fetch_hf_rows_to_jsonl(
     target_rows: int,
     source_name: str,
 ) -> int:
-    """Stream rows from Hugging Face datasets-server into a raw JSONL file."""
+    """Fallback: stream rows from Hugging Face datasets-server with 429 exponential backoff."""
     written = 0
     offset = 0
     batch_size = 100
     tmp_path = out_path.with_suffix(".jsonl.tmp")
+    headers = {"User-Agent": USER_AGENT}
 
     with tmp_path.open("wt", encoding="utf-8", newline="\n") as f:
         while written < target_rows:
             length = min(batch_size, target_rows - written)
-            resp = requests.get(
-                HF_ROWS_URL,
-                params={
-                    "dataset": repo_id,
-                    "config": config_name,
-                    "split": split,
-                    "offset": offset,
-                    "length": length,
-                },
-                timeout=30,
-            )
-            if resp.status_code != 200:
-                raise RuntimeError(f"HF datasets-server HTTP {resp.status_code} for {repo_id}: {resp.text[:200]}")
-            payload = resp.json()
+            payload = None
+            for attempt in range(5):
+                resp = requests.get(
+                    HF_ROWS_URL,
+                    params={
+                        "dataset": repo_id,
+                        "config": config_name,
+                        "split": split,
+                        "offset": offset,
+                        "length": length,
+                    },
+                    headers=headers,
+                    timeout=30,
+                )
+                if resp.status_code == 200:
+                    payload = resp.json()
+                    break
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    time.sleep(1.5 * (2**attempt))
+                    continue
+                raise RuntimeError(
+                    f"HF datasets-server HTTP {resp.status_code} for {repo_id}: {resp.text[:200]}"
+                )
+            if payload is None:
+                raise RuntimeError(f"HF datasets-server failed after retries for {repo_id}")
+
             rows = payload.get("rows", [])
             if not rows:
                 break
             for item in rows:
                 row = item.get("row", {})
-                row_with_src = {"source": source_name, **row}
-                f.write(json.dumps(row_with_src, ensure_ascii=False) + "\n")
+                f.write(json.dumps({"source": source_name, **row}, ensure_ascii=False) + "\n")
                 written += 1
             offset += len(rows)
             if len(rows) < length:
                 break
+            time.sleep(0.25)
 
     if written == 0:
         tmp_path.unlink(missing_ok=True)
@@ -99,10 +173,15 @@ def fetch_hf_rows_to_jsonl(
 
 
 def download_wikimedia_abstracts(out_path: Path) -> int:
-    """Download Hindi Wikipedia abstract XML.gz untouched."""
+    """Download Hindi Wikipedia abstract XML.gz untouched with required Wikimedia User-Agent."""
     tmp_path = out_path.with_suffix(".xml.gz.tmp")
     total_bytes = 0
-    with requests.get(WIKI_ABSTRACT_URL, stream=True, timeout=60) as resp:
+    with requests.get(
+        WIKI_ABSTRACT_URL,
+        headers={"User-Agent": USER_AGENT},
+        stream=True,
+        timeout=60,
+    ) as resp:
         resp.raise_for_status()
         with tmp_path.open("wb") as f:
             for chunk in resp.iter_content(chunk_size=1024 * 256):
@@ -113,23 +192,23 @@ def download_wikimedia_abstracts(out_path: Path) -> int:
     return total_bytes
 
 
-def generate_hinglish_fallback(hi_jsonl_path: Path, out_path: Path, limit: int = 1500) -> int:
+def generate_hinglish_fallback(hi_file: Path, out_path: Path, limit: int = 1500) -> int:
     """Fallback only if all public Hinglish endpoints fail: transliterate Hindi docs & mark clearly."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from pipeline.config import PipelineConfig
+    from pipeline.reader import stream_raw_directory
     from pipeline.translit import devanagari_to_latin
 
+    # Stream from temporary single-file view via reader
     written = 0
-    with hi_jsonl_path.open("rt", encoding="utf-8") as fin, out_path.open(
-        "wt", encoding="utf-8", newline="\n"
-    ) as fout:
-        for line in fin:
+    cfg = PipelineConfig()
+    with out_path.open("wt", encoding="utf-8", newline="\n") as fout:
+        for rec in stream_raw_directory(hi_file.parent, cfg):
+            if rec.file_rel_path != hi_file.name:
+                continue
             if written >= limit:
                 break
-            obj = json.loads(line)
-            txt = obj.get("text") or obj.get("sentence") or obj.get("content") or ""
-            if not txt:
-                continue
-            roman = devanagari_to_latin(txt)
+            roman = devanagari_to_latin(rec.text)
             if len(roman.split()) < 4:
                 continue
             fout.write(
@@ -152,7 +231,7 @@ def main() -> int:
     parser.add_argument(
         "--full-wiki-dump",
         action="store_true",
-        help="Download full hiwiki-latest-abstract.xml.gz from Wikimedia instead of HF slice",
+        help="Prefer full hiwiki-latest-abstract.xml.gz from Wikimedia instead of HF parquet shard",
     )
     args = parser.parse_args()
 
@@ -164,46 +243,36 @@ def main() -> int:
 
     # 1. Hindi Wikipedia (CC BY-SA)
     wiki_file: Path | None = None
-    if args.full_wiki_dump:
-        target = raw_dir / "hiwiki-latest-abstract.xml.gz"
-        print(f"Downloading {WIKI_ABSTRACT_URL} -> {target} ...")
-        size_b = download_wikimedia_abstracts(target)
-        wiki_file = target
-        sources_log.append(
-            {
-                "name": "Hindi Wikipedia Abstracts Dump",
-                "url": WIKI_ABSTRACT_URL,
-                "license": "CC BY-SA 4.0 / GFDL",
-                "download_date": today,
-                "file": target.name,
-                "records": "full dump (streamed XML)",
-                "size_bytes": size_b,
-                "sha256": sha256_file(target),
-            }
-        )
-    else:
-        target = raw_dir / "wikipedia_hi.jsonl"
-        print(f"Downloading Hindi Wikipedia ({args.wiki_rows} rows) -> {target} ...")
+    if not args.full_wiki_dump:
+        print("Downloading Hindi Wikipedia shard via Hugging Face Hub ...")
         try:
-            n = fetch_hf_rows_to_jsonl(
-                "wikimedia/wikipedia", "20231101.hi", "train", target, args.wiki_rows, "wikipedia_hi"
+            target, file_url = download_hf_repo_file(
+                "wikimedia/wikipedia",
+                raw_dir,
+                "wikipedia_hi",
+                preferred_subpath="20231101.hi/",
+                max_bytes=120 * 1024 * 1024,
             )
             wiki_file = target
             sources_log.append(
                 {
                     "name": "Wikimedia Wikipedia (20231101.hi)",
-                    "url": "https://huggingface.co/datasets/wikimedia/wikipedia",
+                    "url": file_url,
                     "license": hf_dataset_license("wikimedia/wikipedia"),
                     "download_date": today,
                     "file": target.name,
-                    "records": n,
+                    "records": "raw shard",
                     "size_bytes": target.stat().st_size,
                     "sha256": sha256_file(target),
                 }
             )
         except Exception as exc:
-            attempts_log.append(f"wikimedia/wikipedia failed: {exc}; falling back to Wikimedia XML dump")
-            xml_target = raw_dir / "hiwiki-latest-abstract.xml.gz"
+            attempts_log.append(f"wikimedia/wikipedia Hub shard failed: {exc}")
+
+    if wiki_file is None:
+        xml_target = raw_dir / "hiwiki-latest-abstract.xml.gz"
+        print(f"Downloading {WIKI_ABSTRACT_URL} -> {xml_target} ...")
+        try:
             size_b = download_wikimedia_abstracts(xml_target)
             wiki_file = xml_target
             sources_log.append(
@@ -218,8 +287,10 @@ def main() -> int:
                     "sha256": sha256_file(xml_target),
                 }
             )
+        except Exception as exc:
+            attempts_log.append(f"Wikimedia abstract dump failed: {exc}")
 
-    # 2. Second public Hindi corpus (IITB English-Hindi Hindi split / IndicCorp / CC-100)
+    # 2. Second public Hindi corpus
     hindi_candidates = [
         ("cfilt/iitb-english-hindi", "default", "train", "iitb_hi"),
         ("ai4bharat/IndicCorpV2", "hin_Deva", "train", "indiccorp_hi"),
@@ -227,62 +298,90 @@ def main() -> int:
     ]
     hindi2_file: Path | None = None
     for repo_id, cfg_name, split_name, src_label in hindi_candidates:
-        target = raw_dir / f"{src_label}.jsonl"
-        print(f"Trying second Hindi source {repo_id} ({cfg_name}) -> {target} ...")
+        print(f"Trying second Hindi source {repo_id} via Hugging Face Hub ...")
         try:
-            n = fetch_hf_rows_to_jsonl(repo_id, cfg_name, split_name, target, args.hindi_rows, src_label)
+            target, file_url = download_hf_repo_file(
+                repo_id, raw_dir, src_label, max_bytes=80 * 1024 * 1024
+            )
             hindi2_file = target
             sources_log.append(
                 {
                     "name": repo_id,
-                    "url": f"https://huggingface.co/datasets/{repo_id}",
+                    "url": file_url,
                     "license": hf_dataset_license(repo_id),
                     "download_date": today,
                     "file": target.name,
-                    "records": n,
+                    "records": "raw shard",
                     "size_bytes": target.stat().st_size,
                     "sha256": sha256_file(target),
                 }
             )
             break
         except Exception as exc:
-            attempts_log.append(f"{repo_id} ({cfg_name}): {exc}")
+            attempts_log.append(f"{repo_id} Hub download: {exc}")
+            # Fallback to datasets-server slice
+            try:
+                target = raw_dir / f"{src_label}.jsonl"
+                n = fetch_hf_rows_to_jsonl(
+                    repo_id, cfg_name, split_name, target, args.hindi_rows, src_label
+                )
+                hindi2_file = target
+                sources_log.append(
+                    {
+                        "name": repo_id,
+                        "url": f"https://huggingface.co/datasets/{repo_id}",
+                        "license": hf_dataset_license(repo_id),
+                        "download_date": today,
+                        "file": target.name,
+                        "records": n,
+                        "size_bytes": target.stat().st_size,
+                        "sha256": sha256_file(target),
+                    }
+                )
+                break
+            except Exception as exc2:
+                attempts_log.append(f"{repo_id} datasets-server: {exc2}")
 
     # 3. Hinglish corpus (>= 1,000 docs)
     hinglish_candidates = [
+        ("Roshan32/Hinglish_Dataset_instruction_and_raw", "default", "train", "roshan_hinglish"),
+        ("DSMJ910/hinglish-instruct-10k", "default", "train", "dsmj_hinglish"),
+        ("charantehara/hinglish-llm", "default", "train", "charantehara_hinglish"),
+        ("suyash2739/News_Hinglish_English", "default", "train", "news_hinglish"),
         ("Abhishekcr448/Hinglish-Everyday-Conversations-1M", "default", "train", "hinglish_conv"),
         ("findnitish/hinglish-top", "default", "train", "hinglish_top"),
-        ("cmu_hinglish_dog", "default", "train", "cmu_hinglish_dog"),
-        ("L3Cube-Pune/HingCorpus", "default", "train", "l3cube_hingcorpus"),
     ]
     hinglish_ok = False
     for repo_id, cfg_name, split_name, src_label in hinglish_candidates:
-        target = raw_dir / f"{src_label}.jsonl"
-        print(f"Trying Hinglish source {repo_id} -> {target} ...")
+        print(f"Trying Hinglish source {repo_id} via Hugging Face Hub ...")
         try:
-            n = fetch_hf_rows_to_jsonl(repo_id, cfg_name, split_name, target, args.hinglish_rows, src_label)
+            target, file_url = download_hf_repo_file(
+                repo_id, raw_dir, src_label, max_bytes=80 * 1024 * 1024
+            )
             hinglish_ok = True
             sources_log.append(
                 {
                     "name": repo_id,
-                    "url": f"https://huggingface.co/datasets/{repo_id}",
+                    "url": file_url,
                     "license": hf_dataset_license(repo_id),
                     "download_date": today,
                     "file": target.name,
-                    "records": n,
+                    "records": "raw file",
                     "size_bytes": target.stat().st_size,
                     "sha256": sha256_file(target),
                 }
             )
             break
         except Exception as exc:
-            attempts_log.append(f"{repo_id}: {exc}")
+            attempts_log.append(f"{repo_id} Hub download: {exc}")
 
     if not hinglish_ok:
-        src_for_fallback = hindi2_file or (wiki_file if wiki_file and wiki_file.suffix == ".jsonl" else None)
+        src_for_fallback = hindi2_file or wiki_file
         if src_for_fallback is not None:
             fb_target = raw_dir / "hinglish_synthetic_fallback.jsonl"
-            n = generate_hinglish_fallback(src_for_fallback, fb_target, limit=max(args.hinglish_rows, 1500))
+            n = generate_hinglish_fallback(
+                src_for_fallback, fb_target, limit=max(args.hinglish_rows, 1500)
+            )
             sources_log.append(
                 {
                     "name": "Synthetic Hinglish Fallback (Devanagari->Latin transliterated)",
