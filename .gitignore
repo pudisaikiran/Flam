@@ -1,0 +1,14 @@
+# Raw and output datasets (keep raw/ and full out/ out of git zip)
+raw/
+out/
+*.zip
+*.tar.gz
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+*.tmp
