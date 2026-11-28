@@ -40,3 +40,4 @@ Clean, streaming, deterministic, and restart-safe pipeline for curating a Hindi 
 - `pipeline/pii.py`: Redacts `<EMAIL>`, `<AADHAAR>` (Verhoeff-validated), `<PAN>`, and `<PHONE>` while preserving ordinary numbers.
 - `pipeline/contamination.py`: Holds out ~200 eval items (`100 hi`, `100 hi-Latn`) and detects exact, normalized, near-copy, and Devanagari->Latin transliterated leaks.
 - `pipeline/runner.py`: Chunk-checkpointed, atomically renamed orchestrator (`clean/part-*.jsonl.gz`, `ledger.jsonl`, `eval.jsonl`, `contamination.jsonl`, `manifest.json`).
+

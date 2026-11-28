@@ -79,3 +79,4 @@ def write_clean_shards(clean_dir: Path, records: Iterable[dict], shard_size: int
         tmp.unlink(missing_ok=True)
 
     return written_shards
+

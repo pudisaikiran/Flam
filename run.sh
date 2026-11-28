@@ -22,3 +22,4 @@ else
 fi
 
 exec "$PY_BIN" "$SCRIPT_DIR/run_pipeline.py" "$RAW_DIR" "$OUT_DIR" "$@"
+

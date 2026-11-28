@@ -15,3 +15,4 @@ fi
 
 shift || true
 exec "$PY_BIN" "$SCRIPT_DIR/scripts/download_data.py" --raw-dir "$RAW_DIR" "$@"
+

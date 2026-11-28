@@ -132,3 +132,4 @@ def detect_language(text: str, config: PipelineConfig) -> str:
         return "en"
 
     return "other"
+

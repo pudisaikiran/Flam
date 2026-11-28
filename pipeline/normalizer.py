@@ -84,3 +84,4 @@ def normalize_for_comparison(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", norm).replace("\u093c", "")
     folded = unicodedata.normalize("NFC", decomposed)
     return COMPARISON_PUNCT_RE.sub(" ", folded).strip()
+
